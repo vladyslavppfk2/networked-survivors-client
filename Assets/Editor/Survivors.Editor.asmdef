@@ -1,0 +1,1 @@
+{ "name": "Survivors.Editor", "references": ["Survivors.Game", "Survivors.Protocol"], "includePlatforms": ["Editor"] }

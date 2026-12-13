@@ -1,0 +1,19 @@
+# Unity генерує це сам
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Bb]uilds/
+/[Rr]ecordings/
+*.csproj
+*.sln
+*.slnx
+*.user
+.vs/
+.idea/
+.vscode/
+.utmp/
+
+.DS_Store
+Thumbs.db
