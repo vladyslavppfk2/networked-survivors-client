@@ -192,9 +192,17 @@ namespace Survivors
                 Row(Match.Names[p.ClientIndex % Match.Names.Length], p.Level.ToString(), p.Kills.ToString(), p.DamageDealt.ToString());
             }
             GUI.color = Color.white;
+            GUILayout.Space(14);
+            if (result.Outcome != MatchOutcome.Aborted) GUILayout.Label(GoldLine(), Ui.Center);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Далі", Ui.Button)) app.LeaveMatch();
             GUILayout.EndArea();
+        }
+
+        private string GoldLine()
+        {
+            if (!(app.EarnedGold is { } gold)) return "Рахуємо золото…";
+            return gold > 0 ? $"+{gold} золота, усього {app.Shop.gold:N0}" : "Золото дають за матчі, довші за хвилину";
         }
 
         private static void Row(string name, string level, string kills, string damage)

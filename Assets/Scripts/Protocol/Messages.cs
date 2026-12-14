@@ -96,15 +96,24 @@ namespace Survivors.Protocol
     public readonly struct PlayerJoined
     {
         public readonly int ClientIndex, Hero;
+        /// <summary>Куплена зброя і амулет; 0 — немає. Потрібні лише для вигляду.</summary>
+        public readonly int Weapon, Amulet;
         /// <summary>Швидкість героя без апгрейдів, м/с. Числа балансу знає лише сервер.</summary>
         public readonly float MoveSpeed;
+        /// <summary>Темп (с), дальність (м) і половина дуги (рад) основної зброї; дуга 0 — не ближній бій.</summary>
+        public readonly float WeaponCooldown, WeaponReach, WeaponHalfArc;
         public readonly string Name;
 
         public PlayerJoined(ByteReader r)
         {
             ClientIndex = r.U8();
             Hero = r.U8();
+            Weapon = r.U8();
+            Amulet = r.U8();
             MoveSpeed = r.F32();
+            WeaponCooldown = r.F32();
+            WeaponReach = r.F32();
+            WeaponHalfArc = r.F32();
             Name = r.ShortString();
             if (ClientIndex > 3) throw new ProtocolException("bad PLAYER_JOINED");
         }
@@ -139,7 +148,7 @@ namespace Survivors.Protocol
         }
 
         public readonly MatchOutcome Outcome;
-        public readonly int Waves, TotalKilled;
+        public readonly int Waves, TotalKilled, ChestGold;
         public readonly long DurationMillis;
         public readonly PlayerResult[] Players;
 
@@ -150,6 +159,7 @@ namespace Survivors.Protocol
             DurationMillis = r.I64();
             TotalKilled = r.I32();
             r.I32(); // скільки ворогів з'явилося — клієнт не показує
+            ChestGold = r.I32();
             Players = new PlayerResult[r.U8()];
             for (int i = 0; i < Players.Length; i++)
             {

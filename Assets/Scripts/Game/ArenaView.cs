@@ -12,8 +12,8 @@ namespace Survivors
     public sealed class ArenaView : MonoBehaviour
     {
         private const int LayerEffects = 30000;
-        /// <summary>Перезарядка меча (Weapon.SWORD). Потрібна лише для картинки: удар рахує сервер.</summary>
-        private const float SwordCooldown = 0.5f;
+        /// <summary>Дальність і половина дуги, з якими намальовано slash_arc; для іншої зброї він розтягується.</summary>
+        private const float SlashReach = 2.8f, SlashHalfArc = 65 * Mathf.Deg2Rad;
 
         [Header("Порядок важливий: це коди із сервера")]
         [Tooltip("KNIGHT, ARCHER, MAGE, DWARF")]
@@ -177,6 +177,7 @@ namespace Survivors
                 bool mine = index == match.MyIndex;
                 if (mine) a = match.Me; // про себе — найсвіжіше, а не те, що було 100 мс тому
                 int hero = match.Heroes[index];
+                PlayerJoined joined = match.Joined[index];
                 if (!(a is { } state) || hero < 0)
                 {
                     if (players[index] != null) players[index].gameObject.SetActive(false);
@@ -192,10 +193,11 @@ namespace Survivors
                 {
                     players[index] = Instantiate(playerPrefabs[Mathf.Min(hero, playerPrefabs.Length - 1)], spawned);
                     players[index].SetColor(Looks.PlayerColors[index]);
+                    if (Gears.ById(joined.Weapon) is { } bought) players[index].SetWeapon(Sprites.Get(bought.Icon));
                 }
-                if (mine && hero == Heroes.Knight && match.MyFiring && Time.time >= nextOwnSwing)
+                if (mine && joined.WeaponHalfArc > 0 && match.MyFiring && Time.time >= nextOwnSwing)
                 {
-                    nextOwnSwing = Time.time + SwordCooldown * (1 - 0.08f * match.UpgradeLevel(index, UpgradeInfo.Haste));
+                    nextOwnSwing = Time.time + joined.WeaponCooldown * (1 - 0.08f * match.UpgradeLevel(index, UpgradeInfo.Haste));
                     Swing(index, position, aim);
                 }
                 players[index].Show(state, position, moving, aim, match.UpgradeLevel(index, UpgradeInfo.Aura),
@@ -297,17 +299,22 @@ namespace Survivors
 
         private void Swing(int index, Vector2 position, float aim)
         {
-            players[index].Swing();
-            AddEffect("slash_arc", position, Vector3.one, new Color(1f, 1f, 1f, 0.55f), 0.18f, 0)
+            float reach = match.Joined[index].WeaponReach, halfArc = match.Joined[index].WeaponHalfArc;
+            players[index].Swing(halfArc);
+            float length = reach / SlashReach;
+            float breadth = length * Mathf.Sin(Mathf.Min(halfArc, Mathf.PI / 2)) / Mathf.Sin(SlashHalfArc);
+            AddEffect("slash_arc", position, new Vector3(length, breadth, 1), new Color(1f, 1f, 1f, 0.55f), 0.18f, 0)
                 .transform.rotation = Quaternion.Euler(0, 0, aim * Mathf.Rad2Deg);
         }
 
         private void AddLaser(Vector2 origin, GameEvent e)
         {
+            Color beam = Gears.ById(match.Joined[e.PlayerIndex].Weapon)?.Beam ?? Gears.RedBeam;
+            beam.a = 0.6f;
             float angle = InputCommand.AimToRadians(e.Aim);
             Vector2 middle = origin + Direction(angle) * (e.Length / 2);
             Quaternion rotation = Quaternion.Euler(0, 0, angle * Mathf.Rad2Deg);
-            AddEffect("shape_square", middle, new Vector3(e.Length, 0.25f, 1), new Color(1f, 0.25f, 0.25f, 0.6f), 0.15f, 0)
+            AddEffect("shape_square", middle, new Vector3(e.Length, 0.25f, 1), beam, 0.15f, 0)
                 .transform.rotation = rotation;
             AddEffect("shape_square", middle, new Vector3(e.Length, 0.08f, 1), new Color(1f, 0.95f, 0.85f), 0.15f, 0)
                 .transform.rotation = rotation;

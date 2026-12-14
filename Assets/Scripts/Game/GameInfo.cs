@@ -9,6 +9,8 @@ namespace Survivors
     public sealed class HeroInfo
     {
         public string Code, Title, Text, Sprite;
+        /// <summary>Звичайна зброя — та, що є без покупок.</summary>
+        public string WeaponTitle, WeaponText, WeaponIcon;
     }
 
     public static class Heroes
@@ -19,13 +21,17 @@ namespace Survivors
         public static readonly HeroInfo[] All =
         {
             new HeroInfo { Code = "KNIGHT", Title = "Лицар", Sprite = "knight_m_idle_anim_f0",
-                Text = "Ближній бій. Меч б'є всіх перед собою і відкидає. Найбільше здоров'я." },
+                Text = "Ближній бій. Меч б'є всіх перед собою і відкидає. Найбільше здоров'я.",
+                WeaponTitle = "Меч", WeaponText = "Широкий змах перед собою", WeaponIcon = "weapon_knight_sword" },
             new HeroInfo { Code = "ARCHER", Title = "Лучниця", Sprite = "elf_f_idle_anim_f0",
-                Text = "Дальній бій. Швидкі стріли летять через пів арени." },
+                Text = "Дальній бій. Швидкі стріли летять через пів арени.",
+                WeaponTitle = "Лук", WeaponText = "Швидкі стріли в одну ціль", WeaponIcon = "weapon_bow" },
             new HeroInfo { Code = "MAGE", Title = "Маг", Sprite = "wizzard_m_idle_anim_f0",
-                Text = "Промінь влучає миттєво і сильно. Найменше здоров'я." },
+                Text = "Промінь влучає миттєво і сильно. Найменше здоров'я.",
+                WeaponTitle = "Посох", WeaponText = "Сильний промінь в одну ціль", WeaponIcon = "weapon_red_magic_staff" },
             new HeroInfo { Code = "DWARF", Title = "Гном", Sprite = "dwarf_m_idle_anim_f0",
-                Text = "Середня дистанція. Важка сокира пролітає крізь кількох ворогів." },
+                Text = "Середня дистанція. Важка сокира пролітає крізь кількох ворогів.",
+                WeaponTitle = "Сокира", WeaponText = "Летить крізь трьох ворогів", WeaponIcon = "weapon_throwing_axe" },
         };
 
         /// <summary>Номер героя за кодом; невідомий (новіший сервер) показуємо як лучницю.</summary>
@@ -34,6 +40,54 @@ namespace Survivors
             int i = System.Array.FindIndex(All, h => h.Code == code);
             return i >= 0 ? i : 1;
         }
+    }
+
+    /// <summary>Предмет магазину: назва й вигляд. Ціну і дію знає сервер (Gear.java, WeaponStats.java).</summary>
+    public sealed class GearInfo
+    {
+        /// <summary>Номер героя у Heroes.All; −1 — амулет.</summary>
+        public int Id, Hero = -1;
+        public string Code, Title, Text, Icon;
+        /// <summary>Колір променя — для зброї мага.</summary>
+        public Color Beam = Gears.RedBeam;
+    }
+
+    public static class Gears
+    {
+        public static readonly Color RedBeam = new Color(1f, 0.25f, 0.25f);
+
+        public static readonly GearInfo[] All =
+        {
+            new GearInfo { Id = 1, Hero = 0, Code = "SPEAR", Title = "Спис", Icon = "weapon_spear",
+                Text = "Б'є вузько, зате дістає далеко" },
+            new GearInfo { Id = 2, Hero = 0, Code = "HAMMER", Title = "Молот", Icon = "weapon_hammer",
+                Text = "Повільний, розкидає весь натовп" },
+            new GearInfo { Id = 3, Hero = 1, Code = "LONGBOW", Title = "Довгий лук", Icon = "weapon_longbow",
+                Text = "Рідкі сильні стріли крізь двох ворогів" },
+            new GearInfo { Id = 4, Hero = 1, Code = "TRIPLE_BOW", Title = "Потрійний лук", Icon = "weapon_triple_bow",
+                Text = "Три слабші стріли віялом, ближче" },
+            new GearInfo { Id = 5, Hero = 2, Code = "STORM_STAFF", Title = "Посох бурі", Icon = "weapon_storm_staff",
+                Text = "Слабший промінь, але б'є всіх на шляху", Beam = new Color(0.3f, 0.55f, 1f) },
+            new GearInfo { Id = 6, Hero = 2, Code = "SPARK_WAND", Title = "Жезл іскор", Icon = "weapon_spark_wand",
+                Text = "Часті слабкі іскри, трохи ближче", Beam = new Color(1f, 0.75f, 0.2f) },
+            new GearInfo { Id = 7, Hero = 3, Code = "GIANT_AXE", Title = "Велика сокира", Icon = "weapon_giant_axe",
+                Text = "Рідко й недалеко, зате крізь п'ятьох" },
+            new GearInfo { Id = 8, Hero = 3, Code = "HATCHETS", Title = "Легкі сокири", Icon = "weapon_hatchet",
+                Text = "Летять часто й далі, але слабші" },
+            new GearInfo { Id = 32, Code = "MAGNET_AMULET", Title = "Магніт", Icon = "amulet_magnet",
+                Text = "Збирає кристали здалеку" },
+            new GearInfo { Id = 33, Code = "MEDIC_AMULET", Title = "Хрест медика", Icon = "amulet_medic",
+                Text = "Піднімає товаришів удвічі швидше" },
+            new GearInfo { Id = 34, Code = "DRAGON_HEART", Title = "Серце дракона", Icon = "amulet_dragon",
+                Text = "Лікує на початку кожної хвилі" },
+            new GearInfo { Id = 35, Code = "GUARDIAN_AMULET", Title = "Щит вартового", Icon = "amulet_guardian",
+                Text = "Трохи більше здоров'я" },
+            new GearInfo { Id = 36, Code = "WIND_AMULET", Title = "Вітер", Icon = "amulet_wind",
+                Text = "Трохи швидший біг" },
+        };
+
+        /// <returns>null для 0 і для предметів новішого сервера</returns>
+        public static GearInfo ById(int id) => System.Array.Find(All, g => g.Id == id);
     }
 
     public static class Looks

@@ -7,12 +7,26 @@ using UnityEngine.Networking;
 namespace Survivors
 {
     /// <summary>Backend відмовив або недоступний. Message можна показувати гравцеві.</summary>
-    public sealed class BackendException : Exception
+    public class BackendException : Exception
     {
         public BackendException(string message) : base(message) { }
     }
 
+    /// <summary>Сесія закінчилася: лишається тільки ввійти знову.</summary>
+    public sealed class SignedOutException : BackendException
+    {
+        public SignedOutException() : base("Сеанс закінчився, увійдіть знову") { }
+    }
+
 #pragma warning disable 649 // поля заповнює JsonUtility, тому імена — як у JSON
+    [Serializable]
+    public sealed class Profile
+    {
+        public string userId, displayName;
+        public int level;
+        public long experience, nextLevelExperience;
+    }
+
     [Serializable]
     public sealed class LobbyMember
     {
@@ -23,7 +37,7 @@ namespace Survivors
     [Serializable]
     public sealed class MatchTicket
     {
-        public string serverHost, connectToken;
+        public string matchId, serverHost, connectToken;
         public int serverPort;
     }
 
@@ -36,43 +50,144 @@ namespace Survivors
 
         public bool InMatch => state == "IN_MATCH" && !string.IsNullOrEmpty(matchTicket?.connectToken);
     }
+
+    [Serializable]
+    public sealed class ShopItem
+    {
+        public string code;
+        public int price;
+        public bool owned;
+    }
+
+    /// <summary>Що вдягнено на героя; порожній рядок — нічого.</summary>
+    [Serializable]
+    public sealed class HeroLoadout
+    {
+        public string hero, weapon, amulet;
+    }
+
+    [Serializable]
+    public sealed class ShopInfo
+    {
+        public long gold;
+        public ShopItem[] items;
+        public HeroLoadout[] loadouts;
+
+        public ShopItem Item(string code) => Array.Find(items, i => i.code == code);
+        public HeroLoadout For(string hero) => Array.Find(loadouts, l => l.hero == hero);
+    }
+
+    [Serializable]
+    public sealed class MatchDetails
+    {
+        [Serializable]
+        public sealed class Participant
+        {
+            public string userId;
+            public int goldGained;
+        }
+
+        public string status;
+        public Participant[] participants;
+    }
 #pragma warning restore 649
 
     /// <summary>
-    /// REST API backend-а: гостьовий акаунт і лобі. У прототипі на кожен запуск гри створюється новий
-    /// гість — так на одному комп'ютері можна відкрити кілька клієнтів. Справжній вхід — окремий крок.
+    /// REST API backend-а: акаунт, магазин і лобі. Access token живе 15 хвилин і лише в пам'яті; коли він
+    /// закінчується, запит сам повторюється з новим. Довгий refresh token змінюється при кожному використанні,
+    /// тому про новий одразу повідомляємо через <c>onNewRefreshToken</c> — його треба зберегти.
     /// </summary>
     public sealed class BackendApi
     {
         [Serializable] private class RegisterRequest { public string username, email, password, displayName; }
         [Serializable] private class LoginRequest { public string login, password; }
-        [Serializable] private class LoginResponse { public string accessToken; }
+        [Serializable] private class RefreshRequest { public string refreshToken; }
+        [Serializable] private class TokenPair { public string accessToken, refreshToken; }
         [Serializable] private class RegisterResponse { public string userId; }
         [Serializable] private class ReadyRequest { public bool ready; }
         [Serializable] private class HeroRequest { public string hero; }
+        [Serializable] private class LoadoutRequest { public string weapon, amulet; }
         [Serializable] private class Problem { public string detail, code; }
 
         private readonly string api;
-        private string accessToken;
+        private readonly Action<string> onNewRefreshToken;
+        private string accessToken, refreshToken;
+        private Task refreshing; // одне оновлення на всіх: вдруге використаний refresh token backend вважає вкраденим
 
-        public string UserId { get; private set; }
-
-        public BackendApi(string baseUrl) => api = baseUrl.TrimEnd('/') + "/api/v1/";
-
-        public async Task SignInAsGuest(string displayName)
+        public BackendApi(string baseUrl, Action<string> onNewRefreshToken)
         {
-            string username = "guest_" + Guid.NewGuid().ToString("N").Substring(0, 16);
-            string password = Guid.NewGuid().ToString("N");
-            UserId = (await Post<RegisterResponse>("auth/register", new RegisterRequest
-            {
-                username = username, email = username + "@example.com", password = password, displayName = displayName,
-            })).userId;
-            accessToken = (await Post<LoginResponse>("auth/login", new LoginRequest { login = username, password = password })).accessToken;
+            api = baseUrl.TrimEnd('/') + "/api/v1/";
+            this.onNewRefreshToken = onNewRefreshToken;
         }
+
+        // ------------------------------------------------------------------------------------
+        // Акаунт
+        // ------------------------------------------------------------------------------------
+
+        public async Task Register(string username, string email, string password, string displayName)
+        {
+            await Send<RegisterResponse>("POST", "auth/register", new RegisterRequest
+            {
+                username = username, email = email, password = password, displayName = displayName,
+            }, false);
+            await Login(username, password);
+        }
+
+        public async Task Login(string login, string password) =>
+            Use(await Send<TokenPair>("POST", "auth/login", new LoginRequest { login = login, password = password }, false));
+
+        /// <summary>Вхід без пароля — за токеном, збереженим минулого разу.</summary>
+        public Task Resume(string savedRefreshToken)
+        {
+            refreshToken = savedRefreshToken;
+            return Refresh();
+        }
+
+        public Task Logout() => Send<Problem>("POST", "auth/logout", new RefreshRequest { refreshToken = refreshToken }, false);
+
+        private async Task Refresh()
+        {
+            refreshing ??= DoRefresh();
+            try
+            {
+                await refreshing;
+            }
+            finally
+            {
+                refreshing = null;
+            }
+        }
+
+        private async Task DoRefresh() =>
+            Use(await Send<TokenPair>("POST", "auth/refresh", new RefreshRequest { refreshToken = refreshToken }, false));
+
+        private void Use(TokenPair tokens)
+        {
+            accessToken = tokens.accessToken;
+            refreshToken = tokens.refreshToken;
+            onNewRefreshToken(refreshToken);
+        }
+
+        public Task<Profile> GetProfile() => Get<Profile>("profiles/me");
+
+        // ------------------------------------------------------------------------------------
+        // Магазин: кожна дія повертає новий стан, тож баланс клієнт сам не рахує
+        // ------------------------------------------------------------------------------------
+
+        public Task<ShopInfo> GetShop() => Get<ShopInfo>("shop");
+        public Task<ShopInfo> Buy(string item) => Post<ShopInfo>("shop/items/" + item + "/buy", null);
+        public Task<ShopInfo> Equip(string hero, string weapon, string amulet) =>
+            Post<ShopInfo>("shop/loadouts/" + hero, new LoadoutRequest { weapon = weapon, amulet = amulet });
+
+        public Task<MatchDetails> GetMatch(string matchId) => Get<MatchDetails>("matches/" + matchId);
+
+        // ------------------------------------------------------------------------------------
+        // Лобі
+        // ------------------------------------------------------------------------------------
 
         public Task<LobbyInfo> CreateLobby() => Post<LobbyInfo>("lobbies", null);
         public Task<LobbyInfo> JoinLobby(string code) => Post<LobbyInfo>(Lobby(code) + "/join", null);
-        public Task<LobbyInfo> GetLobby(string code) => Send<LobbyInfo>("GET", Lobby(code), null);
+        public Task<LobbyInfo> GetLobby(string code) => Get<LobbyInfo>(Lobby(code));
         public Task<LobbyInfo> SetReady(string code, bool ready) => Post<LobbyInfo>(Lobby(code) + "/ready", new ReadyRequest { ready = ready });
         public Task<LobbyInfo> SetHero(string code, string hero) => Post<LobbyInfo>(Lobby(code) + "/hero", new HeroRequest { hero = hero });
         public Task StartMatch(string code) => Post<LobbyInfo>(Lobby(code) + "/start", null);
@@ -80,9 +195,25 @@ namespace Survivors
 
         private static string Lobby(string code) => "lobbies/" + UnityWebRequest.EscapeURL(code.Trim());
 
-        private Task<T> Post<T>(string path, object body) where T : class => Send<T>("POST", path, body);
+        // ------------------------------------------------------------------------------------
 
-        private async Task<T> Send<T>(string method, string path, object body) where T : class
+        private Task<T> Get<T>(string path) where T : class => Send<T>("GET", path, null, true);
+        private Task<T> Post<T>(string path, object body) where T : class => Send<T>("POST", path, body, true);
+
+        private async Task<T> Send<T>(string method, string path, object body, bool signed) where T : class
+        {
+            (long status, string text) = await Exchange(method, path, body, signed);
+            if (status == 401 && signed)
+            {
+                await Refresh();
+                (status, text) = await Exchange(method, path, body, true);
+            }
+            if (status == 0) throw new BackendException("Сервер недоступний: " + api);
+            if (status >= 200 && status < 300) return string.IsNullOrEmpty(text) ? null : JsonUtility.FromJson<T>(text);
+            throw Explain(status, text);
+        }
+
+        private async Task<(long status, string text)> Exchange(string method, string path, object body, bool signed)
         {
             using var request = new UnityWebRequest(api + path, method) { timeout = 10, downloadHandler = new DownloadHandlerBuffer() };
             if (method == "POST")
@@ -91,19 +222,13 @@ namespace Survivors
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                 request.SetRequestHeader("Content-Type", "application/json");
             }
-            if (accessToken != null) request.SetRequestHeader("Authorization", "Bearer " + accessToken);
-
+            if (signed) request.SetRequestHeader("Authorization", "Bearer " + accessToken);
             UnityWebRequestAsyncOperation operation = request.SendWebRequest();
             while (!operation.isDone) await Task.Yield();
-
-            string text = request.downloadHandler.text;
-            if (request.result == UnityWebRequest.Result.Success)
-                return string.IsNullOrEmpty(text) ? null : JsonUtility.FromJson<T>(text);
-            if (request.responseCode == 0) throw new BackendException("Сервер недоступний: " + api);
-            throw new BackendException(Explain(request.responseCode, text));
+            return (request.responseCode, request.downloadHandler.text);
         }
 
-        private static string Explain(long status, string body)
+        private static BackendException Explain(long status, string body)
         {
             Problem problem = null;
             try
@@ -116,13 +241,21 @@ namespace Survivors
             }
             switch (problem?.code)
             {
-                case "LOBBY_NOT_FOUND": return "Лобі з таким кодом немає";
-                case "LOBBY_FULL": return "У лобі вже чотири гравці";
-                case "LOBBY_IN_MATCH": return "Матч у цьому лобі вже триває";
-                case "NOT_ALL_READY": return "Ще не всі готові";
+                case "INVALID_REFRESH_TOKEN": return new SignedOutException();
+                case "BAD_CREDENTIALS": return new BackendException("Неправильний логін або пароль");
+                case "USERNAME_TAKEN": return new BackendException("Такий логін уже зайнято");
+                case "EMAIL_TAKEN": return new BackendException("На цю пошту вже є акаунт");
+                case "PASSWORD_TOO_LONG": return new BackendException("Пароль задовгий");
+                case "VALIDATION_FAILED": return new BackendException("Перевірте, чи правильно заповнено поля");
+                case "NOT_ENOUGH_GOLD": return new BackendException("Не вистачає золота");
+                case "ALREADY_OWNED": return new BackendException("Цей предмет уже куплено");
+                case "LOBBY_NOT_FOUND": return new BackendException("Лобі з таким кодом немає");
+                case "LOBBY_FULL": return new BackendException("У лобі вже чотири гравці");
+                case "LOBBY_IN_MATCH": return new BackendException("Матч у цьому лобі вже триває");
+                case "NOT_ALL_READY": return new BackendException("Ще не всі готові");
             }
-            if (status == 429) return "Забагато спроб, зачекайте хвилину";
-            return $"Помилка сервера {status}: {problem?.detail}";
+            if (status == 429) return new BackendException("Забагато спроб, зачекайте хвилину");
+            return new BackendException($"Помилка сервера {status}: {problem?.detail}");
         }
     }
 }

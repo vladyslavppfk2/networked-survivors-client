@@ -6,19 +6,19 @@ using UnityEngine;
 namespace Survivors
 {
     /// <summary>
-    /// Головний компонент: меню → лобі → матч → результати. Арена лежить у сцені, а гравців,
+    /// Головний компонент: вхід → меню → лобі → матч → результати. Арена лежить у сцені, а гравців,
     /// ворогів і снаряди вона створює з префабів, коли починається матч.
     /// </summary>
     public sealed class App : MonoBehaviour
     {
-        public enum Screen { Menu, Lobby, Match }
+        public enum Screen { Login, Menu, Lobby, Match }
 
         private const float LobbyPollInterval = 1f;
 
         /// <summary>Куди цілиться власний гравець, радіани. Тут, бо потрібне щокадру, а не раз на тік.</summary>
         public static float AimAngle { get; private set; }
 
-        public Screen Current { get; private set; } = Screen.Menu;
+        public Screen Current { get; private set; } = Screen.Login;
         public bool Busy { get; private set; }
         public string Error { get; private set; } = "";
         public LobbyInfo Lobby { get; private set; }
@@ -28,7 +28,11 @@ namespace Survivors
 
         public bool ShowDiagnostics => options.Auto;
 
-        public string PlayerName;
+        public Profile Profile { get; private set; }
+        public ShopInfo Shop { get; private set; }
+        /// <summary>Золото за щойно зіграний матч; null — backend ще не прийняв звіт.</summary>
+        public int? EarnedGold { get; private set; }
+
         public string ServerUrl;
         /// <summary>Обраний герой, номер у Heroes.All. Пам'ятаємо між запусками.</summary>
         public int Hero { get; private set; }
@@ -41,6 +45,9 @@ namespace Survivors
         private Hud hud;
         private LaunchOptions options;
         private float nextLobbyPoll;
+        private string matchId;
+        private bool goldAsked, pollFailed;
+        private Task poll = Task.CompletedTask;
         private string playedLobby; // лобі, з якого вже зайшли в поточний матч
 
         private void Awake()
@@ -48,18 +55,18 @@ namespace Survivors
             cam = Camera.main;
             menuCameraPosition = cam.transform.position;
             options = LaunchOptions.Parse(Environment.GetCommandLineArgs());
-            PlayerName = options.Name ?? PlayerPrefs.GetString("name", "Гравець");
             ServerUrl = options.Server ?? PlayerPrefs.GetString("server", "http://127.0.0.1:8080");
             Hero = Heroes.IndexOf(options.Hero ?? PlayerPrefs.GetString("hero", "ARCHER"));
             menu = new Menu(this);
             hud = new Hud(this);
             Application.targetFrameRate = 120;
             if (options.Auto) gameObject.AddComponent<AutoPilot>().Begin(this, options);
+            else if (HasSavedLogin) Resume();
         }
 
         private void Update()
         {
-            if (Current == Screen.Lobby && !Busy && Time.unscaledTime >= nextLobbyPoll) PollLobby();
+            if (Current == Screen.Lobby && !Busy && poll.IsCompleted && Time.unscaledTime >= nextLobbyPoll) poll = PollLobby();
             if (Current != Screen.Match) return;
 
             Match.Update(Time.unscaledDeltaTime, SampleInput);
@@ -70,6 +77,11 @@ namespace Survivors
                 arena.Render();
             }
             hud.HandleKeys();
+            if (Match.Result != null && !goldAsked)
+            {
+                goldAsked = true;
+                AskForGold(matchId);
+            }
         }
 
         private void OnGUI()
@@ -115,12 +127,113 @@ namespace Survivors
         }
 
         // ------------------------------------------------------------------------------------
+        // Акаунт
+        // ------------------------------------------------------------------------------------
+
+        // На диску — лише refresh token і адреса сервера, який його видав. Пароль не зберігається ніде.
+        private string TokenKey => "refresh" + options.Profile;
+        private string TokenServerKey => "refreshServer" + options.Profile;
+
+        public bool HasSavedLogin => PlayerPrefs.GetString(TokenKey) != "" && PlayerPrefs.GetString(TokenServerKey) == ServerUrl;
+        public string SavedName => PlayerPrefs.GetString("name" + options.Profile);
+
+        public void Login(string login, string password) => SignIn(api => api.Login(login, password));
+
+        public void Register(string username, string email, string password, string displayName) =>
+            SignIn(api => api.Register(username, email, password, displayName));
+
+        public void Resume() => SignIn(api => api.Resume(PlayerPrefs.GetString(TokenKey)));
+
+        /// <summary>Одноразовий акаунт для перевірок без людини; на диск не потрапляє.</summary>
+        public void PlayAsGuest(string displayName)
+        {
+            string username = "guest_" + Guid.NewGuid().ToString("N").Substring(0, 16);
+            Register(username, username + "@example.com", Guid.NewGuid().ToString("N"), displayName);
+        }
+
+        private void SignIn(Func<BackendApi, Task> how) => Run(async () =>
+        {
+            string server = ServerUrl.Trim();
+            var api = new BackendApi(server, token => SaveLogin(server, token));
+            await how(api);
+            Backend = api;
+            await RefreshAccount();
+            menu.Login.ForgetPassword();
+            PlayerPrefs.SetString("server", server);
+            PlayerPrefs.SetString("name" + options.Profile, Profile.displayName);
+            Current = Screen.Menu;
+        });
+
+        private void SaveLogin(string server, string token)
+        {
+            if (options.Auto && options.Profile == "") return; // одноразовий гість
+            PlayerPrefs.SetString(TokenServerKey, server);
+            PlayerPrefs.SetString(TokenKey, token);
+            PlayerPrefs.Save(); // одразу: старий токен уже недійсний, а гру можуть закрити будь-коли
+        }
+
+        public void Logout() => Run(async () =>
+        {
+            BackendApi api = Backend;
+            ForgetLogin();
+            await api.Logout();
+        });
+
+        private void ForgetLogin()
+        {
+            SaveLogin("", "");
+            Backend = null;
+            Lobby = null;
+            menu.Shop.Close();
+            if (Current == Screen.Match) LeaveMatch();
+            Current = Screen.Login;
+        }
+
+        private async Task RefreshAccount()
+        {
+            Profile = await Backend.GetProfile();
+            Shop = await Backend.GetShop();
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Магазин
+        // ------------------------------------------------------------------------------------
+
+        public void OpenShop() => menu.Shop.Show();
+
+        public void Buy(string item) => Run(async () => Shop = await Backend.Buy(item));
+
+        public void Equip(string hero, string weapon, string amulet) =>
+            Run(async () => Shop = await Backend.Equip(hero, weapon, amulet));
+
+        /// <summary>Звіт про матч іде до backend-а від ігрового сервера, тож золото з'являється за мить після кінця.</summary>
+        private async void AskForGold(string match)
+        {
+            for (int attempt = 0; attempt < 15 && match == matchId; attempt++)
+            {
+                await Task.Delay(attempt == 0 ? 300 : 1000);
+                try
+                {
+                    MatchDetails details = await Backend.GetMatch(match);
+                    if (details.status == "ABORTED") return;
+                    if (details.status != "FINISHED") continue;
+                    await RefreshAccount();
+                    if (match == matchId) EarnedGold = Array.Find(details.participants, p => p.userId == Profile.userId)?.goldGained ?? 0;
+                    return;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning(e); // не показуємо: золото вже нараховано, просто баланс оновиться пізніше
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------------------------
         // Лобі
         // ------------------------------------------------------------------------------------
 
         public void PlaySolo() => Run(async () =>
         {
-            await SignIn();
             Lobby = await Backend.CreateLobby();
             await Backend.SetHero(Lobby.lobbyCode, Heroes.All[Hero].Code);
             await Backend.SetReady(Lobby.lobbyCode, true);
@@ -128,17 +241,9 @@ namespace Survivors
             Enter(await Backend.GetLobby(Lobby.lobbyCode));
         });
 
-        public void CreateLobby() => Run(async () =>
-        {
-            await SignIn();
-            Enter(await WithHero(await Backend.CreateLobby()));
-        });
+        public void CreateLobby() => Run(async () => Enter(await WithHero(await Backend.CreateLobby())));
 
-        public void JoinLobby(string code) => Run(async () =>
-        {
-            await SignIn();
-            Enter(await WithHero(await Backend.JoinLobby(code)));
-        });
+        public void JoinLobby(string code) => Run(async () => Enter(await WithHero(await Backend.JoinLobby(code))));
 
         private Task<LobbyInfo> WithHero(LobbyInfo lobby) => Backend.SetHero(lobby.lobbyCode, Heroes.All[Hero].Code);
 
@@ -165,26 +270,26 @@ namespace Survivors
             Lobby = null;
             Current = Screen.Menu;
             await Backend.LeaveLobby(code);
+            await RefreshAccount();
         });
 
-        private void PollLobby()
+        /// <summary>Опитування йде у фоні й не блокує кнопок: інакше частина натискань губилася б.</summary>
+        private async Task PollLobby()
         {
             nextLobbyPoll = Time.unscaledTime + LobbyPollInterval; // і після помилки — не частіше
-            Run(async () => Enter(await Backend.GetLobby(Lobby.lobbyCode)));
+            try
+            {
+                LobbyInfo lobby = await Backend.GetLobby(Lobby.lobbyCode);
+                if (pollFailed) Error = "";
+                pollFailed = false;
+                if (!Busy) Enter(lobby); // гравець щось натиснув — його дія принесе свіжіший стан
+            }
+            catch (Exception e)
+            {
+                pollFailed = true;
+                Report(e);
+            }
         }
-
-        private async Task SignIn()
-        {
-            PlayerPrefs.SetString("name", PlayerName);
-            PlayerPrefs.SetString("server", ServerUrl);
-            if (Backend != null) return;
-            var api = new BackendApi(ServerUrl);
-            await api.SignInAsGuest(PlayerName.Trim());
-            Backend = api;
-        }
-
-        /// <summary>Інше ім'я чи адреса сервера — потрібен новий гість.</summary>
-        public void ForgetAccount() => Backend = null;
 
         private void Enter(LobbyInfo lobby)
         {
@@ -192,13 +297,22 @@ namespace Survivors
             nextLobbyPoll = Time.unscaledTime + LobbyPollInterval;
             if (!lobby.InMatch)
             {
+                if (playedLobby != null && !goldAsked) // вийшли раніше, ніж матч закінчився: частка золота все одно є
+                {
+                    goldAsked = true;
+                    AskForGold(matchId);
+                }
                 playedLobby = null;
                 Current = Screen.Lobby;
                 return;
             }
             if (playedLobby == lobby.lobbyCode) return; // вже вийшли з цього матчу; чекаємо, доки лобі знову відкриється
             playedLobby = lobby.lobbyCode;
+            menu.Shop.Close();
             MatchTicket ticket = lobby.matchTicket;
+            matchId = ticket.matchId;
+            goldAsked = false;
+            EarnedGold = null;
             Match = new MatchClient(new GameConnection(ticket.serverHost, ticket.serverPort,
                 Convert.FromBase64String(ticket.connectToken)));
             Current = Screen.Match;
@@ -221,18 +335,25 @@ namespace Survivors
             Busy = true;
             try
             {
+                await poll; // щоб запізніла відповідь опитування не перекрила результат дії
                 await action();
                 Error = "";
             }
             catch (Exception e)
             {
-                Error = e is BackendException ? e.Message : "Помилка: " + e.Message;
-                Debug.LogWarning(e);
+                Report(e);
             }
             finally
             {
                 Busy = false;
             }
+        }
+
+        private void Report(Exception e)
+        {
+            Debug.LogWarning(e);
+            if (e is SignedOutException) ForgetLogin();
+            Error = e is BackendException ? e.Message : "Помилка: " + e.Message;
         }
     }
 }

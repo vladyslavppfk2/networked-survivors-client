@@ -11,14 +11,19 @@ namespace Survivors
     /// -server http://127.0.0.1:8080   -name Оля
     /// -auto solo | wall | again | host:файл | join:файл
     ///                                      wall — йти до кута арени, again — вийти й зіграти вдруге; бот грає сам; код лобі передається через файл
+    ///                                      login — показати екран входу, shop — магазин,
+    ///                                      menu, resume, logout — вхід новим гостем, за збереженим токеном, вихід
     /// -hero knight                         knight, archer, mage або dwarf
+    /// -gear SPEAR,WIND_AMULET              дочекатися золота (його дає хтось ззовні), купити це і вдягнути
+    /// -profile 2                           окремий збережений вхід: два акаунти на одному комп'ютері
     /// -players 2                           скільки гравців чекає господар лобі
     /// -shots папка   -quit-after 30        скриншот кожні 5 секунд і вихід через стільки секунд
     /// </code>
     /// </summary>
     public sealed class LaunchOptions
     {
-        public string Server, Name, Mode, Shots, Hero;
+        public string Server, Name, Mode, Shots, Hero, Profile = "";
+        public string[] Gear = System.Array.Empty<string>();
         public int Players = 2;
         public float QuitAfter;
 
@@ -35,6 +40,8 @@ namespace Survivors
                     case "-name": o.Name = args[i + 1]; break;
                     case "-auto": o.Mode = args[i + 1]; break;
                     case "-hero": o.Hero = args[i + 1].ToUpperInvariant(); break;
+                    case "-gear": o.Gear = args[i + 1].Split(','); break;
+                    case "-profile": o.Profile = args[i + 1]; break;
                     case "-shots": o.Shots = args[i + 1]; break;
                     case "-players": int.TryParse(args[i + 1], out o.Players); break;
                     case "-quit-after": float.TryParse(args[i + 1], out o.QuitAfter); break;
@@ -67,6 +74,16 @@ namespace Survivors
         {
             yield return new WaitForSecondsRealtime(1);
             walkToCorner = options.Mode == "wall";
+            if (options.Mode != "login")
+            {
+                if (options.Mode == "resume" || options.Mode == "logout") app.Resume();
+                else app.PlayAsGuest(options.Name ?? "Гравець");
+                yield return new WaitUntil(() => !app.Busy);
+                Debug.Log($"AUTOPILOT signed in: screen={app.Current} name={app.Profile?.displayName} saved={app.HasSavedLogin} error={app.Error}");
+                if (options.Mode == "logout") app.Logout();
+                yield return new WaitUntil(() => !app.Busy);
+                yield return BuyGear();
+            }
             if (options.Mode == "solo" || walkToCorner)
             {
                 app.PlaySolo();
@@ -119,6 +136,25 @@ namespace Survivors
             Application.Quit();
         }
 
+        private IEnumerator BuyGear()
+        {
+            string weapon = "", amulet = "";
+            foreach (string code in options.Gear)
+            {
+                if (System.Array.Find(Gears.All, g => g.Code == code).Hero < 0) amulet = code;
+                else weapon = code;
+                while (!app.Shop.Item(code).owned)
+                {
+                    app.Buy(code);
+                    yield return new WaitForSecondsRealtime(1);
+                    yield return new WaitUntil(() => !app.Busy);
+                }
+            }
+            if (options.Gear.Length > 0) app.Equip(Heroes.All[app.Hero].Code, weapon, amulet);
+            yield return new WaitUntil(() => !app.Busy);
+            if (options.Mode == "shop") app.OpenShop();
+        }
+
         private IEnumerator Ready()
         {
             yield return new WaitUntil(() => !app.Busy);
@@ -129,10 +165,10 @@ namespace Survivors
         private string Report()
         {
             MatchClient m = app.Match;
-            if (m == null) return $"screen={app.Current} error={app.Error}";
+            if (m == null) return $"screen={app.Current} lobby={app.Lobby?.state} saved={app.HasSavedLogin} error={app.Error}";
             worstCorrection = Mathf.Max(worstCorrection, m.LastCorrection);
             return $"hero={m.Heroes[Mathf.Max(0, m.MyIndex)]} state={m.Connection.State} phase={m.Phase} wave={m.Wave} kills={m.Kills} snapshots={m.SnapshotsReceived} "
-                   + $"gold={m.Gold} chests={System.Convert.ToString(m.ChestMask, 2)} enemies={app.Arena.VisibleEnemies} pos={m.MyPosition} rtt={m.Connection.RttMillis:0.0} "
+                   + $"gold={m.Gold} weapon={m.Joined[Mathf.Max(0, m.MyIndex)].Weapon} earned={app.EarnedGold} chests={System.Convert.ToString(m.ChestMask, 2)} enemies={app.Arena.VisibleEnemies} pos={m.MyPosition} rtt={m.Connection.RttMillis:0.0} "
                    + $"worstCorrection={worstCorrection * 100:0.00}cm corrections={m.Corrections} noBaseline={m.Connection.MissingBaseline} "
                    + $"fps={1 / Time.smoothDeltaTime:0} result={m.Result?.Outcome}";
         }

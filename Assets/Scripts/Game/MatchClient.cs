@@ -34,6 +34,7 @@ namespace Survivors
         public readonly string[] Names = { "Гравець 1", "Гравець 2", "Гравець 3", "Гравець 4" };
         /// <summary>Герой кожного гравця (номер у Heroes.All) або −1, доки сервер не сказав.</summary>
         public readonly int[] Heroes = { -1, -1, -1, -1 };
+        public readonly PlayerJoined[] Joined = new PlayerJoined[4];
         public int MyIndex => Connection.Accept?.ClientIndex ?? -1;
         public float TickDt => 1f / (Connection.Accept?.TickRate ?? 30);
         /// <summary>Стіни матчу; null, доки сервер не сказав, яка це карта.</summary>
@@ -270,6 +271,7 @@ namespace Survivors
                     var joined = new PlayerJoined(r);
                     Names[joined.ClientIndex] = joined.Name;
                     Heroes[joined.ClientIndex] = joined.Hero;
+                    Joined[joined.ClientIndex] = joined;
                     if (joined.ClientIndex == MyIndex) myHeroSpeed = joined.MoveSpeed;
                     break;
                 case ReliableType.WaveStarted:

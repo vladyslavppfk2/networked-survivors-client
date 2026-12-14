@@ -32,11 +32,14 @@ namespace Survivors
         [SerializeField] private TextMesh label;
 
         private Vector3 bodyPosition, healthPosition, healthScale;
-        private const float SwingSeconds = 0.18f, SwingHalfArc = 65; // дуга, в якій б'є сервер
+        private const float SwingSeconds = 0.18f;
+        /// <summary>Вужчу дугу показуємо як випад уперед (спис), ширшу — як змах.</summary>
+        private const float ThrustBelow = 0.6f;
 
         private float flashUntil;
         private float swingStart = -1;
         private int swingSide = 1;
+        private float swingHalfArc;
 
         private void Awake()
         {
@@ -53,9 +56,14 @@ namespace Survivors
             ring.color = new Color(color.r, color.g, color.b, ring.color.a);
         }
 
+        /// <summary>Куплена зброя замість звичайної. Намальована під тим самим кутом, що й зброя з префаба.</summary>
+        public void SetWeapon(Sprite sprite) => weapon.sprite = sprite;
+
         /// <summary>Змах зброєю: щоразу в інший бік, щоб удари не зливалися.</summary>
-        public void Swing()
+        /// <param name="halfArc">половина дуги, в якій б'є сервер, рад</param>
+        public void Swing(float halfArc)
         {
+            swingHalfArc = halfArc;
             swingStart = Time.time;
             swingSide = -swingSide;
         }
@@ -79,11 +87,14 @@ namespace Survivors
             body.sortingOrder = SortByY.Order(position.y + bodyPosition.y);
 
             float swing = (Time.time - swingStart) / SwingSeconds;
-            float weaponAim = aim;
+            float weaponAim = aim, distance = weaponDistance;
             if (swingStart >= 0 && swing < 1)
-                weaponAim += Mathf.Lerp(-SwingHalfArc, SwingHalfArc, Mathf.SmoothStep(0, 1, swing)) * swingSide * Mathf.Deg2Rad;
+            {
+                if (swingHalfArc < ThrustBelow) distance += 1.6f * Mathf.Sin(swing * Mathf.PI);
+                else weaponAim += Mathf.Lerp(-swingHalfArc, swingHalfArc, Mathf.SmoothStep(0, 1, swing)) * swingSide;
+            }
             weapon.enabled = alive;
-            weapon.transform.localPosition = ArenaView.Direction(weaponAim) * weaponDistance;
+            weapon.transform.localPosition = ArenaView.Direction(weaponAim) * distance;
             weapon.transform.localRotation = Quaternion.Euler(0, 0, weaponAim * Mathf.Rad2Deg - weaponAngle);
             weapon.sortingOrder = body.sortingOrder + (Mathf.Sin(aim) > 0 ? -1 : 1);
 

@@ -11,7 +11,7 @@ namespace Survivors
         public const float Height = 720;
         public static float Width => Height * UnityEngine.Screen.width / UnityEngine.Screen.height;
 
-        public static GUIStyle Title, Text, Small, Center, Button, Field, Panel;
+        public static GUIStyle Title, Text, Small, SmallCenter, Center, Button, SmallButton, Field, Panel;
 
         public static void Begin()
         {
@@ -22,7 +22,9 @@ namespace Survivors
             Text = new GUIStyle(GUI.skin.label) { fontSize = 18, alignment = TextAnchor.MiddleLeft, wordWrap = true };
             Small = new GUIStyle(Text) { fontSize = 14 };
             Center = new GUIStyle(Text) { alignment = TextAnchor.MiddleCenter };
+            SmallCenter = new GUIStyle(Small) { alignment = TextAnchor.UpperCenter };
             Button = new GUIStyle(GUI.skin.button) { fontSize = 18, fixedHeight = 42 };
+            SmallButton = new GUIStyle(GUI.skin.button) { fontSize = 15 };
             Field = new GUIStyle(GUI.skin.textField) { fontSize = 18, fixedHeight = 34, alignment = TextAnchor.MiddleLeft };
             var background = new Texture2D(1, 1);
             background.SetPixel(0, 0, new Color(0.1f, 0.08f, 0.11f, 0.92f));
@@ -53,24 +55,95 @@ namespace Survivors
             Sprite s = Sprites.Get(sprite);
             if (s != null) GUI.DrawTexture(r, s.texture, ScaleMode.ScaleToFit);
         }
+
+        /// <summary>Картка вибору: обрана — у золотій рамці.</summary>
+        public static void Frame(Rect r, bool chosen)
+        {
+            Fill(r, chosen ? new Color(0.95f, 0.75f, 0.3f) : new Color(0.3f, 0.27f, 0.32f));
+            Fill(new Rect(r.x + 2, r.y + 2, r.width - 4, r.height - 4), chosen ? new Color(0.28f, 0.22f, 0.2f) : new Color(0.16f, 0.14f, 0.18f));
+        }
+
+        /// <summary>Чотири картки героїв. Повертає номер обраного — старий або щойно натиснутий.</summary>
+        public static int HeroCards(int chosen)
+        {
+            const float gap = 8, height = 92;
+            Rect row = GUILayoutUtility.GetRect(100, height, GUILayout.ExpandWidth(true));
+            float width = (row.width - 3 * gap) / 4;
+            int result = chosen;
+            for (int i = 0; i < Heroes.All.Length; i++)
+            {
+                var r = new Rect(row.x + i * (width + gap), row.y, width, height);
+                Frame(r, i == chosen);
+                Icon(new Rect(r.x, r.y + 6, r.width, 56), Heroes.All[i].Sprite);
+                GUI.Label(new Rect(r.x, r.y + 64, r.width, 24), Heroes.All[i].Title, Center);
+                if (GUI.Button(r, GUIContent.none, GUIStyle.none)) result = i;
+            }
+            return result;
+        }
+
+        public static void Gold(long amount)
+        {
+            Icon(GUILayoutUtility.GetRect(22, 42, GUILayout.Width(22)), "coin_anim_f0");
+            GUILayout.Label(amount.ToString("N0"), Text, GUILayout.Height(42), GUILayout.ExpandWidth(false));
+        }
+
+        public static string Input(string label, string value, int maxLength, bool secret = false)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, Text, GUILayout.Width(150), GUILayout.Height(34));
+            value = secret ? GUILayout.PasswordField(value, '•', maxLength, Field) : GUILayout.TextField(value, maxLength, Field);
+            GUILayout.EndHorizontal();
+            GUILayout.Space(4);
+            return value;
+        }
+
+        public static bool Tab(string text, bool active)
+        {
+            Color old = GUI.backgroundColor;
+            if (active) GUI.backgroundColor = new Color(1f, 0.8f, 0.35f);
+            bool clicked = GUILayout.Button(text, Button);
+            GUI.backgroundColor = old;
+            return clicked;
+        }
     }
 
-    /// <summary>Головне меню і лобі.</summary>
+    /// <summary>Усе поза матчем: головне меню і лобі; вхід та магазин — в окремих класах.</summary>
     public sealed class Menu
     {
         private readonly App app;
         private string code = "";
 
-        public Menu(App app) => this.app = app;
+        public readonly LoginScreen Login;
+        public readonly ShopScreen Shop;
+
+        public Menu(App app)
+        {
+            this.app = app;
+            Login = new LoginScreen(app);
+            Shop = new ShopScreen(app);
+        }
 
         public void Draw()
         {
             bool inLobby = app.Current == App.Screen.Lobby && app.Lobby != null;
-            GUILayout.BeginArea(Ui.Centered(520, inLobby ? 700 : 620), Ui.Panel);
-            GUILayout.Label("Networked Survivors", Ui.Title);
-            GUILayout.Space(14);
-            if (inLobby) DrawLobby();
-            else DrawMain();
+            if (Shop.Open)
+            {
+                GUILayout.BeginArea(Ui.Centered(940, 620), Ui.Panel);
+                Shop.Draw();
+            }
+            else
+            {
+                bool login = app.Current == App.Screen.Login;
+                GUILayout.BeginArea(Ui.Centered(520, login ? 500 : inLobby ? 700 : 620), Ui.Panel);
+                if (!inLobby) // чотирьом гравцям у лобі потрібне все місце
+                {
+                    GUILayout.Label("Networked Survivors", Ui.Title);
+                    GUILayout.Space(14);
+                }
+                if (login) Login.Draw();
+                else if (inLobby) DrawLobby();
+                else DrawMain();
+            }
             GUILayout.FlexibleSpace();
             GUI.color = new Color(1f, 0.55f, 0.5f);
             GUILayout.Label(app.Error, Ui.Text);
@@ -81,21 +154,24 @@ namespace Survivors
         private void DrawMain()
         {
             GUI.enabled = !app.Busy;
-            string name = Field("Ім'я", app.PlayerName, 16);
-            string server = Field("Сервер", app.ServerUrl, 100);
-            if (name != app.PlayerName || server != app.ServerUrl) app.ForgetAccount();
-            app.PlayerName = name;
-            app.ServerUrl = server;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"{app.Profile.displayName}, рівень {app.Profile.level}", Ui.Text, GUILayout.Height(42));
+            GUILayout.FlexibleSpace();
+            Ui.Gold(app.Shop.gold);
+            GUILayout.Space(14);
+            if (GUILayout.Button("Вийти", Ui.Button, GUILayout.Width(90))) app.Logout();
+            GUILayout.EndHorizontal();
             GUILayout.Space(8);
             DrawHeroes();
-            GUILayout.Space(10);
+            GUILayout.Space(6);
 
-            GUI.enabled = !app.Busy && name.Trim().Length > 0;
+            if (GUILayout.Button("Магазин і спорядження", Ui.Button)) Shop.Show();
+            GUILayout.Space(14);
             if (GUILayout.Button("Грати самому", Ui.Button)) app.PlaySolo();
             GUILayout.Space(6);
             if (GUILayout.Button("Створити лобі", Ui.Button)) app.CreateLobby();
             GUILayout.Space(18);
-            code = Field("Код лобі", code, 6).ToUpperInvariant();
+            code = Ui.Input("Код лобі", code, 6).ToUpperInvariant();
             GUILayout.Space(6);
             GUI.enabled &= code.Length == 6;
             if (GUILayout.Button("Приєднатися", Ui.Button)) app.JoinLobby(code);
@@ -117,7 +193,7 @@ namespace Survivors
             for (int i = 0; i < lobby.members.Length; i++)
             {
                 LobbyMember m = lobby.members[i];
-                if (m.userId == app.Backend.UserId) me = m;
+                if (m.userId == app.Profile.userId) me = m;
                 allReady &= m.ready;
                 GUILayout.BeginHorizontal();
                 Ui.Icon(GUILayoutUtility.GetRect(36, 44, GUILayout.Width(36)), Heroes.All[Heroes.IndexOf(m.hero)].Sprite);
@@ -133,7 +209,8 @@ namespace Survivors
             else if (me != null)
             {
                 DrawHeroes();
-                GUILayout.Space(8);
+                if (GUILayout.Button("Магазин і спорядження", Ui.Button)) Shop.Show();
+                GUILayout.Space(6);
                 if (GUILayout.Button(me.ready ? "Не готовий" : "Готовий", Ui.Button)) app.SetReady(!me.ready);
                 GUILayout.Space(6);
                 if (me.host)
@@ -147,34 +224,18 @@ namespace Survivors
             if (GUILayout.Button("Вийти з лобі", Ui.Button)) app.LeaveLobby();
         }
 
-        /// <summary>Чотири картки героїв; під ними — опис обраного.</summary>
         private void DrawHeroes()
         {
-            const float gap = 8, height = 92;
-            Rect row = GUILayoutUtility.GetRect(100, height, GUILayout.ExpandWidth(true));
-            float width = (row.width - 3 * gap) / 4;
-            for (int i = 0; i < Heroes.All.Length; i++)
-            {
-                HeroInfo hero = Heroes.All[i];
-                var r = new Rect(row.x + i * (width + gap), row.y, width, height);
-                bool chosen = i == app.Hero;
-                Ui.Fill(r, chosen ? new Color(0.95f, 0.75f, 0.3f) : new Color(0.3f, 0.27f, 0.32f));
-                Ui.Fill(new Rect(r.x + 2, r.y + 2, r.width - 4, r.height - 4), chosen ? new Color(0.28f, 0.22f, 0.2f) : new Color(0.16f, 0.14f, 0.18f));
-                Ui.Icon(new Rect(r.x, r.y + 6, r.width, 56), hero.Sprite);
-                GUI.Label(new Rect(r.x, r.y + 64, r.width, 24), hero.Title, Ui.Center);
-                if (GUI.Button(r, GUIContent.none, GUIStyle.none)) app.ChooseHero(i);
-            }
-            GUILayout.Label(Heroes.All[app.Hero].Text, Ui.Small, GUILayout.Height(40));
+            app.ChooseHero(Ui.HeroCards(app.Hero));
+            GUILayout.Label(Heroes.All[app.Hero].Text + " " + Worn(Heroes.All[app.Hero]), Ui.Small, GUILayout.Height(56));
         }
 
-        private static string Field(string label, string value, int maxLength)
+        private string Worn(HeroInfo hero)
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(label, Ui.Text, GUILayout.Width(90), GUILayout.Height(34));
-            value = GUILayout.TextField(value, maxLength, Ui.Field);
-            GUILayout.EndHorizontal();
-            GUILayout.Space(4);
-            return value;
+            HeroLoadout worn = app.Shop.For(hero.Code);
+            string weapon = System.Array.Find(Gears.All, g => g.Code == worn.weapon)?.Title ?? hero.WeaponTitle;
+            string amulet = System.Array.Find(Gears.All, g => g.Code == worn.amulet)?.Title;
+            return "Зброя: " + weapon.ToLower() + (amulet == null ? "." : ", амулет: " + amulet.ToLower() + ".");
         }
     }
 }

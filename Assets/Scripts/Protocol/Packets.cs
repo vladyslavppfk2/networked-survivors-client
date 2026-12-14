@@ -57,7 +57,7 @@ namespace Survivors.Protocol
     public static class Packet
     {
         public const int ProtocolId = 0x5341;
-        public const int Version = 3;
+        public const int Version = 4;
         public const int MaxSize = 1200;
         public const int HeaderSize = 20;
         public const int MaxPayload = MaxSize - HeaderSize;
