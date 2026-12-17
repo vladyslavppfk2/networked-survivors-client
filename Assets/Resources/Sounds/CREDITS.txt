@@ -1,0 +1,23 @@
+Звуки й музика гри. Усе — CC0 (суспільне надбання): можна використовувати без обмежень,
+указання авторства не обов'язкове, але ми його залишаємо.
+
+Kenney (www.kenney.nl), «RPG Audio» та «Interface Sounds»:
+  https://opengameart.org/content/50-rpg-sound-effects
+  https://opengameart.org/content/interface-sounds
+  axe.ogg (drawKnife1), knives.ogg (drawKnife3), chest.ogg (doorOpen_2),
+  click.ogg (click_002), error.ogg (error_004)
+
+«80 CC0 RPG SFX» (rubberduck):
+  https://opengameart.org/content/80-cc0-rpg-sfx
+  swing_1-3.ogg (blade_01-03), enemy_die_1.ogg (creature_die_01), enemy_die_2.ogg (creature_hurt_01),
+  gem_1-2.ogg (item_gem_01-02), coins.ogg (item_coins_01), wave.ogg (creature_roar_01)
+
+Juhani Junkala, «The Essential Retro Video Game Sound Effects Collection [512 sounds]»:
+  https://opengameart.org/content/512-sound-effects-8-bit-style
+  arrow.wav (sfx_wpn_dagger), beam.wav (sfx_wpn_laser6), hit_1-3.wav (sfx_damage_hit1-3),
+  hurt.wav (sfx_sounds_damage1), downed.wav (sfx_deathscream_human1), revive.wav (sfx_sounds_powerup5),
+  levelup.wav (sfx_sounds_powerup2), victory.wav (sfx_sounds_fanfare1), defeat.wav (sfx_sounds_negative2)
+
+Музика:
+  music_menu.ogg — «Heavy Dungeon», MintoDog: https://opengameart.org/content/heavy-dungeon
+  music_battle.ogg — «Chiptune Battle Music», pmiller: https://opengameart.org/content/chiptune-battle-music

@@ -263,6 +263,7 @@ namespace Survivors
             {
                 case GameEventType.ProjectileSpawn:
                     flyingProjectiles[e.Slot] = e;
+                    Sound.Play(e.Archetype switch { 0 => "arrow", 2 => "axe", _ => "knives" }, Loudness(e.PlayerIndex) * 0.6f);
                     break;
                 case GameEventType.ProjectileDespawn:
                     flyingProjectiles.Remove(e.Slot);
@@ -271,22 +272,30 @@ namespace Survivors
                     if (e.TargetIsPlayer)
                     {
                         if (e.Slot < players.Length && players[e.Slot] != null) players[e.Slot].Flash();
+                        if (e.Slot == match.MyIndex) Sound.Play("hurt", 0.8f);
                     }
                     else if (FindEnemy(e.Slot, out Vector2 hit, out _))
                     {
+                        Sound.Play("hit", 0.3f, 0.15f);
                         flashUntil[e.Slot] = Time.time + 0.1f;
                         AddText(e.Damage.ToString(), hit, e.Crit ? new Color(1f, 0.8f, 0.2f) : Color.white, e.Crit ? 1.4f : 1f);
                     }
                     break;
                 case GameEventType.EnemyKilled:
+                    Sound.Play("enemy_die", Loudness(e.PlayerIndex) * 0.5f, 0.15f);
                     if (FindEnemy(e.Slot, out Vector2 died, out float radius))
                         AddEffect("shape_circle", died, Vector3.one * radius * 2, new Color(0.85f, 0.8f, 0.75f, 0.8f), 0.25f, 1f);
                     break;
+                case GameEventType.PlayerDowned:
+                    Sound.Play("downed", 0.8f);
+                    break;
                 case GameEventType.PlayerRevived:
+                    Sound.Play("revive", 0.7f);
                     if (PlayerPosition(e.PlayerIndex, out Vector2 revived))
                         AddEffect("shape_ring", revived, Vector3.one, new Color(0.5f, 1f, 0.6f), 0.5f, 3f);
                     break;
                 case GameEventType.Hitscan:
+                    Sound.Play("beam", Loudness(e.PlayerIndex) * 0.35f);
                     if (PlayerPosition(e.PlayerIndex, out Vector2 origin)) AddLaser(origin, e);
                     break;
                 case GameEventType.MeleeSwing:
@@ -301,11 +310,15 @@ namespace Survivors
         {
             float reach = match.Joined[index].WeaponReach, halfArc = match.Joined[index].WeaponHalfArc;
             players[index].Swing(halfArc);
+            Sound.Play("swing", Loudness(index) * 0.7f);
             float length = reach / SlashReach;
             float breadth = length * Mathf.Sin(Mathf.Min(halfArc, Mathf.PI / 2)) / Mathf.Sin(SlashHalfArc);
             AddEffect("slash_arc", position, new Vector3(length, breadth, 1), new Color(1f, 1f, 1f, 0.55f), 0.18f, 0)
                 .transform.rotation = Quaternion.Euler(0, 0, aim * Mathf.Rad2Deg);
         }
+
+        /// <summary>Свої удари гучніші за чужі: інакше вчотирьох не розібрати, де твій.</summary>
+        private float Loudness(int playerIndex) => playerIndex == match.MyIndex ? 1f : 0.45f;
 
         private void AddLaser(Vector2 origin, GameEvent e)
         {

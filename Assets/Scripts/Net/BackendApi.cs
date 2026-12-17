@@ -27,6 +27,54 @@ namespace Survivors
         public long experience, nextLevelExperience;
     }
 
+    /// <summary>Рядок історії матчів: підсумок і власні показники гравця.</summary>
+    [Serializable]
+    public sealed class HistoryEntry
+    {
+        public string matchId, outcome, finishedAt, hero, finalStatus;
+        public long durationMs, damageDealt, survivalTimeMs;
+        public int wavesReached, kills, experienceGained, goldGained;
+    }
+
+    [Serializable]
+    public sealed class HistoryPage
+    {
+        public HistoryEntry[] items;
+        public long totalItems;
+    }
+
+    [Serializable]
+    public sealed class PlayerStats
+    {
+        public int matchesPlayed, matchesWon;
+        public long totalKills, totalDamageDealt, bestSurvivalMs;
+    }
+
+    /// <summary>Рівень героя і його дерево (GET /heroes). nextLevelExperience = 0 — рівень найвищий.</summary>
+    [Serializable]
+    public sealed class HeroProgress
+    {
+        public string hero;
+        public int level, points, spent, talents;
+        public long experience, levelExperience, nextLevelExperience;
+    }
+
+    [Serializable]
+    public sealed class HeroesInfo
+    {
+        public int maxLevel;
+        public HeroProgress[] heroes;
+
+        public HeroProgress For(string hero) =>
+            Array.Find(heroes ?? Array.Empty<HeroProgress>(), h => h.hero == hero) ?? new HeroProgress { hero = hero, level = 1 };
+    }
+
+    [Serializable]
+    public sealed class TalentsRequest
+    {
+        public int talents;
+    }
+
     [Serializable]
     public sealed class LobbyMember
     {
@@ -116,8 +164,21 @@ namespace Survivors
 
         public BackendApi(string baseUrl, Action<string> onNewRefreshToken)
         {
-            api = baseUrl.TrimEnd('/') + "/api/v1/";
+            api = Normalize(baseUrl) + "/api/v1/";
             this.onNewRefreshToken = onNewRefreshToken;
+        }
+
+        /// <summary>
+        /// Друг диктує адресу як «192.168.0.15:8080» — без схеми й порту теж має працювати.
+        /// </summary>
+        /// <summary>Адреса без «/api/v1/» — для повідомлень гравцеві.</summary>
+        private string Host => api.Substring(0, api.Length - "/api/v1/".Length).Replace("http://", "");
+
+        public static string Normalize(string address)
+        {
+            string url = address.Trim().TrimEnd('/');
+            if (url.Contains("://")) return url; // повну адресу лишаємо як є
+            return "http://" + url + (url.Contains(":") ? "" : ":8080");
         }
 
         // ------------------------------------------------------------------------------------
@@ -180,6 +241,11 @@ namespace Survivors
             Post<ShopInfo>("shop/loadouts/" + hero, new LoadoutRequest { weapon = weapon, amulet = amulet });
 
         public Task<MatchDetails> GetMatch(string matchId) => Get<MatchDetails>("matches/" + matchId);
+        public Task<HeroesInfo> GetHeroes() => Get<HeroesInfo>("heroes");
+        public Task<HeroesInfo> SetTalents(string hero, int talents) =>
+            Post<HeroesInfo>("heroes/" + hero + "/talents", new TalentsRequest { talents = talents });
+        public Task<HistoryPage> GetHistory(string userId, int size) => Get<HistoryPage>($"players/{userId}/matches?size={size}");
+        public Task<PlayerStats> GetStats(string userId) => Get<PlayerStats>($"players/{userId}/stats");
 
         // ------------------------------------------------------------------------------------
         // Лобі
@@ -208,7 +274,7 @@ namespace Survivors
                 await Refresh();
                 (status, text) = await Exchange(method, path, body, true);
             }
-            if (status == 0) throw new BackendException("Сервер недоступний: " + api);
+            if (status == 0) throw new BackendException($"Сервер {Host} не відповідає. Перевірте, що його запущено, і адресу в налаштуваннях.");
             if (status >= 200 && status < 300) return string.IsNullOrEmpty(text) ? null : JsonUtility.FromJson<T>(text);
             throw Explain(status, text);
         }

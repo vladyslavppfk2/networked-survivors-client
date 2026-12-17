@@ -26,7 +26,11 @@ namespace Survivors
         public ArenaView Arena => arena;
         public BackendApi Backend { get; private set; }
 
-        public bool ShowDiagnostics => options.Auto;
+        public bool ShowDiagnostics => options.Auto && !options.Clean;
+        /// <summary>Матч без інтерфейсу — для запису відео на фон меню (-clean).</summary>
+        public bool CleanView => options.Clean;
+        /// <summary>Налаштування — одні на меню й паузу в матчі.</summary>
+        public SettingsScreen Screens { get; private set; }
 
         public Profile Profile { get; private set; }
         public ShopInfo Shop { get; private set; }
@@ -43,6 +47,7 @@ namespace Survivors
         private Vector3 menuCameraPosition;
         private Menu menu;
         private Hud hud;
+        private MenuBackground background;
         private LaunchOptions options;
         private float nextLobbyPoll;
         private string matchId;
@@ -57,15 +62,19 @@ namespace Survivors
             options = LaunchOptions.Parse(Environment.GetCommandLineArgs());
             ServerUrl = options.Server ?? PlayerPrefs.GetString("server", "http://127.0.0.1:8080");
             Hero = Heroes.IndexOf(options.Hero ?? PlayerPrefs.GetString("hero", "ARCHER"));
-            menu = new Menu(this);
+            Screens = new SettingsScreen(this);
+            background = new MenuBackground(gameObject);
+            menu = new Menu(this, background, Screens);
             hud = new Hud(this);
-            Application.targetFrameRate = 120;
+            GameSettings.ApplyFrameRate();
             if (options.Auto) gameObject.AddComponent<AutoPilot>().Begin(this, options);
             else if (HasSavedLogin) Resume();
         }
 
         private void Update()
         {
+            Sound.Music(Current == Screen.Match && Match?.Result == null ? "music_battle" : "music_menu");
+            background.Update(Current != Screen.Match);
             if (Current == Screen.Lobby && !Busy && poll.IsCompleted && Time.unscaledTime >= nextLobbyPoll) poll = PollLobby();
             if (Current != Screen.Match) return;
 
@@ -107,7 +116,7 @@ namespace Survivors
             {
                 MoveX = Mathf.RoundToInt(move.x * 127), MoveY = Mathf.RoundToInt(move.y * 127),
                 Aim = InputCommand.AimFromRadians(AimAngle),
-                // Поки відкрито вибір апгрейду, клік — це вибір, а не постріл.
+                // Клік по картці апгрейду чи в меню паузи — це вибір, а не постріл; поза ними стріляємо далі.
                 Buttons = Input.GetMouseButton(0) && !hud.PointerOverUi ? InputCommand.Fire : 0,
             };
         }
@@ -159,7 +168,8 @@ namespace Survivors
             Backend = api;
             await RefreshAccount();
             menu.Login.ForgetPassword();
-            PlayerPrefs.SetString("server", server);
+            // Боти запускаються з -server і не мають міняти адресу, яку бачить гравець.
+            if (options.Server == null) PlayerPrefs.SetString("server", server);
             PlayerPrefs.SetString("name" + options.Profile, Profile.displayName);
             Current = Screen.Menu;
         });
@@ -184,7 +194,8 @@ namespace Survivors
             SaveLogin("", "");
             Backend = null;
             Lobby = null;
-            menu.Shop.Close();
+            menu.CloseScreens();
+            hud.ClosePause();
             if (Current == Screen.Match) LeaveMatch();
             Current = Screen.Login;
         }
@@ -193,15 +204,38 @@ namespace Survivors
         {
             Profile = await Backend.GetProfile();
             Shop = await Backend.GetShop();
+            HeroLevels = await Backend.GetHeroes();
         }
+
+        /// <summary>Рівні героїв і їхні дерева прокачки.</summary>
+        public HeroesInfo HeroLevels { get; private set; } = new HeroesInfo();
+
+        public void SetTalents(string hero, int talents) => Run(async () => HeroLevels = await Backend.SetTalents(hero, talents));
+        public void OpenTalents() => menu.Talents.Show();
+        public void OpenHeroes() => menu.ShowHeroes();
 
         // ------------------------------------------------------------------------------------
         // Магазин
         // ------------------------------------------------------------------------------------
 
         public void OpenShop() => menu.Shop.Show();
+        public void OpenHistory() => menu.History.Show();
 
-        public void Buy(string item) => Run(async () => Shop = await Backend.Buy(item));
+        public HistoryPage History { get; private set; }
+        public PlayerStats Stats { get; private set; }
+
+        public void LoadHistory() => Run(async () =>
+        {
+            History = null;
+            Stats = await Backend.GetStats(Profile.userId);
+            History = await Backend.GetHistory(Profile.userId, 10);
+        });
+
+        public void Buy(string item) => Run(async () =>
+        {
+            Shop = await Backend.Buy(item);
+            Sound.Play("coins", 0.8f, 0);
+        });
 
         public void Equip(string hero, string weapon, string amulet) =>
             Run(async () => Shop = await Backend.Equip(hero, weapon, amulet));
@@ -308,7 +342,8 @@ namespace Survivors
             }
             if (playedLobby == lobby.lobbyCode) return; // вже вийшли з цього матчу; чекаємо, доки лобі знову відкриється
             playedLobby = lobby.lobbyCode;
-            menu.Shop.Close();
+            menu.CloseScreens();
+            hud.ClosePause();
             MatchTicket ticket = lobby.matchTicket;
             matchId = ticket.matchId;
             goldAsked = false;
@@ -354,6 +389,7 @@ namespace Survivors
             Debug.LogWarning(e);
             if (e is SignedOutException) ForgetLogin();
             Error = e is BackendException ? e.Message : "Помилка: " + e.Message;
+            Sound.Play("error", 0.6f, 0);
         }
     }
 }

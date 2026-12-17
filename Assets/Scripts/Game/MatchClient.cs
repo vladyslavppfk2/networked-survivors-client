@@ -276,9 +276,11 @@ namespace Survivors
                     break;
                 case ReliableType.WaveStarted:
                     Wave = r.U16();
+                    Sound.Play("wave", 0.6f, 0);
                     break;
                 case ReliableType.LevelUpOffer:
                     offers.Enqueue(new LevelUpOffer(r));
+                    Sound.Play("levelup", 0.6f, 0);
                     break;
                 case ReliableType.UpgradeApplied:
                     int player = r.U8(), upgrade = r.U16(), level = r.U8();
@@ -291,11 +293,14 @@ namespace Survivors
                     var opened = new ChestOpened(r);
                     ChestMask &= ~(1 << opened.Spot);
                     Gold += opened.Gold;
+                    Sound.Play("chest", 0.8f, 0);
+                    if (opened.Gold > 0) Sound.Play("coins", 0.7f, 0);
                     ChestOpened?.Invoke(opened);
                     break;
                 case ReliableType.MatchEnd:
                     Result = new MatchEnd(r);
                     offers.Clear();
+                    Sound.Play(Result.Outcome == MatchOutcome.Victory ? "victory" : "defeat", 0.8f, 0);
                     break;
             }
         }

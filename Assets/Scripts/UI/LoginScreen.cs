@@ -3,7 +3,10 @@ using UnityEngine;
 
 namespace Survivors
 {
-    /// <summary>Вхід і реєстрація. Пароль живе лише тут, у полі, і стирається одразу після входу.</summary>
+    /// <summary>
+    /// Вхід і реєстрація. Пароль живе лише тут, у полі, і стирається одразу після входу.
+    /// Адреса сервера — у налаштуваннях: більшості гравців її чіпати не треба.
+    /// </summary>
     public sealed class LoginScreen
     {
         private readonly App app;
@@ -11,6 +14,8 @@ namespace Survivors
         private string login = "", email = "", password = "", displayName = "";
 
         public LoginScreen(App app) => this.app = app;
+
+        public bool Registering => registering;
 
         public void Draw()
         {
@@ -21,7 +26,6 @@ namespace Survivors
             GUILayout.EndHorizontal();
             GUILayout.Space(14);
 
-            app.ServerUrl = Ui.Input("Сервер", app.ServerUrl, 100);
             login = Ui.Input(registering ? "Логін" : "Логін або пошта", login, 254);
             if (registering)
             {
@@ -36,7 +40,7 @@ namespace Survivors
             bool ready = registering ? hint == null : login.Length > 0 && password.Length > 0;
             bool enter = Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Return;
             GUI.enabled = !app.Busy && ready;
-            if (GUILayout.Button(registering ? "Створити акаунт" : "Увійти", Ui.Button) || enter && GUI.enabled)
+            if (GUILayout.Button(registering ? "Створити акаунт" : "Увійти", Ui.Primary) || enter && GUI.enabled)
             {
                 if (registering) app.Register(login.Trim(), email.Trim(), password, displayName.Trim());
                 else app.Login(login.Trim(), password);

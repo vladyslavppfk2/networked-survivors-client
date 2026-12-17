@@ -3,23 +3,52 @@ using UnityEngine;
 
 namespace Survivors
 {
-    /// <summary>Усе поверх гри: здоров'я, досвід, хвиля, вибір апгрейду, результати, мережева діагностика (F3).</summary>
+    /// <summary>
+    /// Усе поверх гри: здоров'я, досвід, хвиля, вибір апгрейду, результати, мережева діагностика (F3)
+    /// і пауза (Esc). Пауза гри не зупиняє — світ спільний на всіх, — лише відкриває меню.
+    /// </summary>
     public sealed class Hud
     {
         private readonly App app;
-        private bool diagnostics;
+        private bool paused;
         private float bytesTimer, kilobytesPerSecond;
         private long lastBytes;
         private readonly Minimap minimap = new Minimap();
         private string notice = "";
         private float noticeUntil, furyUntil;
         private MatchClient listened;
+        private int lastXp = -1;
 
         public Hud(App app) => this.app = app;
 
         private MatchClient Match => app.Match;
 
-        public bool PointerOverUi => Match.Offer != null || Match.Result != null;
+        private const float OfferWidth = 210, OfferHeight = 104, OfferGap = 14;
+
+        /// <summary>
+        /// Чи курсор над кнопками інтерфейсу: тоді клік — це вибір, а не постріл. Поки відкрито вибір
+        /// апгрейду, стріляти можна всюди, крім самих карток.
+        /// </summary>
+        public bool PointerOverUi
+        {
+            get
+            {
+                if (Match.Result != null || paused) return true;
+                if (Match.Offer == null) return false;
+                float scale = Screen.height / Ui.Height;
+                var mouse = new Vector2(Input.mousePosition.x / scale, (Screen.height - Input.mousePosition.y) / scale);
+                return OfferArea.Contains(mouse);
+            }
+        }
+
+        private static Rect OfferArea
+        {
+            get
+            {
+                float width = 3 * OfferWidth + 2 * OfferGap;
+                return new Rect(Ui.Width / 2 - width / 2, Ui.Height - OfferHeight - 16, width, OfferHeight);
+            }
+        }
 
         public void HandleKeys()
         {
@@ -28,9 +57,23 @@ namespace Survivors
                 listened = Match; // новий матч — нові події; старий об'єкт уже ніхто не тримає
                 listened.ChestOpened += OnChestOpened;
                 noticeUntil = furyUntil = 0;
+                lastXp = -1;
             }
-            if (Input.GetKeyDown(KeyCode.F3)) diagnostics = !diagnostics;
-            if (Match.Offer != null)
+            if (Input.GetKeyDown(KeyCode.F3)) GameSettings.NetworkStats = !GameSettings.NetworkStats;
+            if (Input.GetKeyDown(KeyCode.Escape) && Match.Result == null)
+            {
+                if (app.Screens.Open) app.Screens.Close();
+                else paused = !paused;
+            }
+            if (Input.GetKeyDown(KeyCode.M)) Sound.Muted = !Sound.Muted;
+            if (Match.Me is { } me)
+            {
+                // Кристал підібрано — досвід зріс (подій підбору сервер не шле, тож дивимось на снапшот).
+                int xp = me.Level * 100000 + me.Xp;
+                if (lastXp >= 0 && xp > lastXp) Sound.Play("gem", 0.3f, 0.2f);
+                lastXp = xp;
+            }
+            if (Match.Offer != null && !paused)
                 for (int i = 0; i < 3; i++)
                     if (Input.GetKeyDown(KeyCode.Alpha1 + i)) Match.ChooseUpgrade(i);
 
@@ -41,9 +84,16 @@ namespace Survivors
             bytesTimer = 0;
         }
 
+        public void ClosePause()
+        {
+            paused = false;
+            app.Screens.Close();
+        }
+
         public void Draw()
         {
-            if (diagnostics || app.ShowDiagnostics) DrawDiagnostics();
+            if (app.CleanView) return;
+            if (GameSettings.NetworkStats || app.ShowDiagnostics) DrawDiagnostics();
             if (Match.Result != null)
             {
                 DrawResult();
@@ -56,7 +106,36 @@ namespace Survivors
             }
             DrawStatus();
             DrawPhase();
-            if (Match.Offer != null) DrawOffer();
+            if (Match.Offer != null && !paused) DrawOffer();
+            if (paused) DrawPause();
+        }
+
+        private void DrawPause()
+        {
+            Ui.Fill(new Rect(0, 0, Ui.Width, Ui.Height), new Color(0, 0, 0, 0.55f));
+            if (app.Screens.Open)
+            {
+                GUILayout.BeginArea(Ui.Centered(1000, SettingsScreen.Height), Ui.Panel);
+                app.Screens.Draw();
+                GUILayout.EndArea();
+                return;
+            }
+            GUILayout.BeginArea(Ui.Centered(420, 330), Ui.Panel);
+            GUILayout.Label("Пауза", Ui.Title, GUILayout.Height(48));
+            GUI.color = Ui.Muted;
+            GUILayout.Label("Гра триває: інші гравці й вороги не чекають.", Ui.SmallCenter);
+            GUI.color = Color.white;
+            GUILayout.Space(14);
+            if (GUILayout.Button("Продовжити", Ui.Primary)) paused = false;
+            GUILayout.Space(8);
+            if (GUILayout.Button("Налаштування", Ui.Button)) app.Screens.Show();
+            GUILayout.Space(8);
+            if (GUILayout.Button("Покинути матч", Ui.Button))
+            {
+                paused = false;
+                app.LeaveMatch();
+            }
+            GUILayout.EndArea();
         }
 
         private void OnChestOpened(ChestOpened e)
@@ -131,9 +210,10 @@ namespace Survivors
         /// <summary>Гра тим часом не зупиняється: світ спільний на всіх.</summary>
         private void DrawOffer()
         {
-            const float width = 210, height = 130, gap = 14;
-            float x = Ui.Width / 2 - (3 * width + 2 * gap) / 2, y = Ui.Height - height - 20;
-            GUI.Label(new Rect(Ui.Width / 2 - 250, y - 32, 500, 28), "Новий рівень! Оберіть апгрейд (клавіші 1–3)", Ui.Center);
+            const float width = OfferWidth, height = OfferHeight, gap = OfferGap;
+            Rect area = OfferArea;
+            float x = area.x, y = area.y;
+            GUI.Label(new Rect(Ui.Width / 2 - 300, y - 30, 600, 26), "Новий рівень! Оберіть апгрейд: клавіші 1–3 або клік. Стріляти можна далі.", Ui.Center);
             LevelUpOffer offer = Match.Offer;
             for (int i = 0; i < offer.UpgradeIds.Length; i++)
             {
@@ -142,11 +222,11 @@ namespace Survivors
                 UpgradeInfo info = UpgradeInfo.Get(id);
                 int level = Match.UpgradeLevel(Match.MyIndex, id);
                 GUI.Box(r, GUIContent.none, Ui.Panel);
-                Ui.Icon(new Rect(r.x + 10, r.y + 12, 36, 48), info.Icon);
-                GUI.Label(new Rect(r.x + 54, r.y + 10, width - 60, 26), info.Title, Ui.Text);
-                GUI.Label(new Rect(r.x + 54, r.y + 34, width - 60, 22), level > 0 ? "рівень " + (level + 1) : "нове", Ui.Small);
-                GUI.Label(new Rect(r.x + 12, r.y + 62, width - 20, 40), info.Text, Ui.Small);
-                GUI.Label(new Rect(r.x, r.y + height - 28, width, 24), "[" + (i + 1) + "]", Ui.Center);
+                Ui.Icon(new Rect(r.x + 10, r.y + 10, 32, 40), info.Icon);
+                GUI.Label(new Rect(r.x + 50, r.y + 6, width - 56, 24), info.Title, Ui.Text);
+                GUI.Label(new Rect(r.x + 50, r.y + 28, width - 90, 20), level > 0 ? "рівень " + (level + 1) : "нове", Ui.Small);
+                GUI.Label(new Rect(r.xMax - 38, r.y + 6, 30, 24), "[" + (i + 1) + "]", Ui.Center);
+                GUI.Label(new Rect(r.x + 12, r.y + 54, width - 20, 44), info.Text, Ui.Small);
                 if (GUI.Button(r, GUIContent.none, GUIStyle.none))
                 {
                     Match.ChooseUpgrade(i);

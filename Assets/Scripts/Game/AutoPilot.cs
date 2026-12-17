@@ -11,21 +11,26 @@ namespace Survivors
     /// -server http://127.0.0.1:8080   -name Оля
     /// -auto solo | wall | again | host:файл | join:файл
     ///                                      wall — йти до кута арени, again — вийти й зіграти вдруге; бот грає сам; код лобі передається через файл
-    ///                                      login — показати екран входу, shop — магазин,
+    ///                                      login — показати екран входу, shop — магазин, history — історія матчів, talents — прокачка,
+    ///                                      settings — налаштування, heroes — герої,
     ///                                      menu, resume, logout — вхід новим гостем, за збереженим токеном, вихід
     /// -hero knight                         knight, archer, mage або dwarf
     /// -gear SPEAR,WIND_AMULET              дочекатися золота (його дає хтось ззовні), купити це і вдягнути
     /// -profile 2                           окремий збережений вхід: два акаунти на одному комп'ютері
     /// -players 2                           скільки гравців чекає господар лобі
     /// -shots папка   -quit-after 30        скриншот кожні 5 секунд і вихід через стільки секунд
+    /// -clean                               матч без інтерфейсу — для запису фону меню
+    /// -record папка   -record-from 200     кадри матчу (30 на секунду, JPG) — з них ffmpeg складає відео;
+    ///                                      писати лише з 200-ї секунди, коли ворогів уже багато
     /// </code>
     /// </summary>
     public sealed class LaunchOptions
     {
-        public string Server, Name, Mode, Shots, Hero, Profile = "";
+        public string Server, Name, Mode, Shots, Hero, Record, Profile = "";
+        public bool Clean;
         public string[] Gear = System.Array.Empty<string>();
         public int Players = 2;
-        public float QuitAfter;
+        public float QuitAfter, RecordFrom;
 
         public bool Auto => Mode != null;
 
@@ -43,9 +48,12 @@ namespace Survivors
                     case "-gear": o.Gear = args[i + 1].Split(','); break;
                     case "-profile": o.Profile = args[i + 1]; break;
                     case "-shots": o.Shots = args[i + 1]; break;
+                    case "-record": o.Record = args[i + 1]; break;
+                    case "-record-from": float.TryParse(args[i + 1], out o.RecordFrom); break;
                     case "-players": int.TryParse(args[i + 1], out o.Players); break;
                     case "-quit-after": float.TryParse(args[i + 1], out o.QuitAfter); break;
                 }
+                if (args[i] == "-clean" || args[i + 1] == "-clean") o.Clean = true;
             }
             return o;
         }
@@ -68,6 +76,7 @@ namespace Survivors
             options = launch;
             StartCoroutine(Drive());
             if (options.Shots != null) StartCoroutine(TakeShots());
+            if (options.Record != null) StartCoroutine(RecordFrames());
         }
 
         private IEnumerator Drive()
@@ -153,6 +162,10 @@ namespace Survivors
             if (options.Gear.Length > 0) app.Equip(Heroes.All[app.Hero].Code, weapon, amulet);
             yield return new WaitUntil(() => !app.Busy);
             if (options.Mode == "shop") app.OpenShop();
+            if (options.Mode == "history") app.OpenHistory();
+            if (options.Mode == "talents") app.OpenTalents();
+            if (options.Mode == "settings") app.Screens.Show();
+            if (options.Mode == "heroes") app.OpenHeroes();
         }
 
         private IEnumerator Ready()
@@ -187,6 +200,27 @@ namespace Survivors
             {
                 ScreenCapture.CaptureScreenshot(Path.Combine(options.Shots, $"shot{i:00}.png"));
                 yield return new WaitForSecondsRealtime(i == 0 ? 2 : 5);
+            }
+        }
+
+        /// <summary>
+        /// Кожен кадр матчу — у файл. Гра при цьому йде рівно 30 кадрів на секунду, тож відео з
+        /// цих кадрів (ffmpeg -framerate 30) іде з тією ж швидкістю, що й гра.
+        /// </summary>
+        private IEnumerator RecordFrames()
+        {
+            Directory.CreateDirectory(options.Record);
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 30;
+            var endOfFrame = new WaitForEndOfFrame();
+            for (int i = 0; ; )
+            {
+                yield return endOfFrame;
+                if (app.Current != App.Screen.Match || !app.Arena.Playing || app.Match.Result != null
+                    || Time.realtimeSinceStartup < options.RecordFrom) continue;
+                Texture2D frame = ScreenCapture.CaptureScreenshotAsTexture();
+                File.WriteAllBytes(Path.Combine(options.Record, $"frame{i++:00000}.jpg"), frame.EncodeToJPG(92));
+                Destroy(frame);
             }
         }
 
