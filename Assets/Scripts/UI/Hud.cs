@@ -171,7 +171,7 @@ namespace Survivors
                 GUI.color = Color.white;
             }
             if (Time.time < noticeUntil)
-                GUI.Label(new Rect(Ui.Width / 2 - 350, 40, 700, 28), notice, Ui.Center);
+                Ui.Line(new Rect(0, 40, Ui.Width, 28), notice);
             minimap.Draw(Match);
 
             if (me.State == PlayerState.Downed)
@@ -213,7 +213,7 @@ namespace Survivors
             const float width = OfferWidth, height = OfferHeight, gap = OfferGap;
             Rect area = OfferArea;
             float x = area.x, y = area.y;
-            GUI.Label(new Rect(Ui.Width / 2 - 300, y - 30, 600, 26), "Новий рівень! Оберіть апгрейд: клавіші 1–3 або клік. Стріляти можна далі.", Ui.Center);
+            Ui.Line(new Rect(0, y - 34, Ui.Width, 28), "Новий рівень! Оберіть апгрейд: клавіші 1–3 або клік");
             LevelUpOffer offer = Match.Offer;
             for (int i = 0; i < offer.UpgradeIds.Length; i++)
             {

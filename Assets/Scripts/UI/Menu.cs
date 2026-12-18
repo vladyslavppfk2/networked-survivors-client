@@ -142,6 +142,17 @@ namespace Survivors
             style.normal.textColor = old;
         }
 
+        /// <summary>
+        /// Напис поверх гри: завжди один рядок по центру, з тінню. Перенесений рядок не вліз би
+        /// по висоті й обрізався.
+        /// </summary>
+        public static void Line(Rect r, string text)
+        {
+            Center.wordWrap = false;
+            Shadowed(r, text, Center, TextColor);
+            Center.wordWrap = true;
+        }
+
         /// <summary>Анімований спрайт героя: кадри idle_anim_f0…f3 по черзі.</summary>
         public static void Hero(Rect r, HeroInfo hero, float offset = 0)
         {
